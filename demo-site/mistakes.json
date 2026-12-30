@@ -1,0 +1,190 @@
+[
+ {
+  "id": "google",
+  "place": "Settings",
+  "label": "Hidden from Google",
+  "finds": "google",
+  "edits": [
+   {
+    "in": "*",
+    "find": "content=\"index, follow\"",
+    "put": "content=\"noindex, nofollow\""
+   }
+  ],
+  "page": "",
+  "see": "Nothing to see. One hidden line tells Google to stay away."
+ },
+ {
+  "id": "counting",
+  "place": "Settings",
+  "label": "Visits not counted on one page",
+  "finds": "counting",
+  "edits": [
+   {
+    "in": "contact/index.html",
+    "find": "<script async src=\"https://www.googletagmanager.com/gtag/js?id=G-SLACKWATER\"></script>\n",
+    "put": ""
+   }
+  ],
+  "page": "contact/",
+  "see": "Nothing to see. Visits to this page are missing in the numbers."
+ },
+ {
+  "id": "phone",
+  "place": "Settings",
+  "label": "One page not made for phones",
+  "finds": "phone",
+  "edits": [
+   {
+    "in": "contact/index.html",
+    "find": "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n",
+    "put": ""
+   }
+  ],
+  "page": "contact/",
+  "see": "A phone now shows this page like a computer screen from far away."
+ },
+ {
+  "id": "lorem",
+  "place": "Words",
+  "label": "Placeholder text",
+  "finds": "leftovers",
+  "edits": [
+   {
+    "in": "prices/index.html",
+    "find": "Boat, paddle, wetsuit and a hot drink are included.",
+    "put": "Lorem ipsum dolor sit amet, consectetur adipiscing elit."
+   }
+  ],
+  "page": "prices/",
+  "see": "It is in the line under the prices."
+ },
+ {
+  "id": "year",
+  "place": "Words",
+  "label": "An old year in the footer",
+  "finds": "year",
+  "edits": [
+   {
+    "in": "*",
+    "find": "© {{year}}",
+    "put": "© 2024"
+   }
+  ],
+  "page": "privacy/",
+  "see": "It is at the very bottom."
+ },
+ {
+  "id": "price",
+  "place": "Words",
+  "label": "Two prices for one course",
+  "finds": "",
+  "edits": [
+   {
+    "in": "prices/index.html",
+    "find": "<th>First Strokes</th><td>65</td>",
+    "put": "<th>First Strokes</th><td>75</td>"
+   }
+  ],
+  "read": {
+   "level": "stop",
+   "title": "The same course costs the same everywhere",
+   "answer": "No",
+   "why": "First Strokes costs 65 on the first page and 75 on the prices page. People will ask for the lower price.",
+   "fix": "Ask the owner which one is right.",
+   "where": [
+    "https://slackwater-kayaks.example/: 65",
+    "https://slackwater-kayaks.example/prices/: 75"
+   ]
+  },
+  "page": "prices/",
+  "see": "75 here. The first page still says 65."
+ },
+ {
+  "id": "staging",
+  "place": "Links and pictures",
+  "label": "A link to the test site",
+  "finds": "staging",
+  "edits": [
+   {
+    "in": "index.html",
+    "find": "<a href=\"/courses/\">First Strokes",
+    "put": "<a href=\"https://staging.slackwater-kayaks.example/courses/\">First Strokes"
+   }
+  ],
+  "page": "",
+  "see": "\"First Strokes, Tidal Water and the Island Day\" leads to the test site now. Try it."
+ },
+ {
+  "id": "dead",
+  "place": "Links and pictures",
+  "label": "A misspelled link",
+  "finds": "dead",
+  "edits": [
+   {
+    "in": "courses/index.html",
+    "find": "<p><a href=\"/prices/\">",
+    "put": "<p><a href=\"/price/\">"
+   }
+  ],
+  "page": "courses/",
+  "see": "The link at the bottom is misspelled now. Try it."
+ },
+ {
+  "id": "heavy",
+  "place": "Links and pictures",
+  "label": "A photo straight from the camera",
+  "finds": "pictures",
+  "edits": [
+   {
+    "in": "index.html",
+    "find": "/pictures/estuary.svg",
+    "put": "/pictures/estuary-original.svg"
+   }
+  ],
+  "copy": {
+   "from": "pictures/estuary.svg",
+   "to": "pictures/estuary-original.svg",
+   "weigh": 2300000
+  },
+  "page": "",
+  "see": "The picture looks the same. It weighs 2.3 MB now."
+ },
+ {
+  "id": "alt",
+  "place": "Links and pictures",
+  "label": "A picture without a description",
+  "finds": "alt",
+  "edits": [
+   {
+    "in": "courses/index.html",
+    "find": " alt=\"A paddle lying across the deck of a yellow kayak\"",
+    "put": ""
+   }
+  ],
+  "page": "courses/",
+  "see": "Nothing to see. Somebody who cannot see the picture hears nothing about it either."
+ },
+ {
+  "id": "http",
+  "place": "Server",
+  "label": "The old http address stays open",
+  "finds": "https",
+  "edits": [],
+  "open_http": true,
+  "page": "",
+  "see": "Nothing to see. The address without https no longer moves on to the safe one."
+ },
+ {
+  "id": "backup",
+  "place": "Server",
+  "label": "A database backup left behind",
+  "finds": "files",
+  "edits": [],
+  "add": {
+   "backup.sql": "CREATE TABLE bookings (name text, phone text, paid text);\n"
+  },
+  "page": "",
+  "see": "Nothing to see. But whoever guesses the name can download the bookings."
+ }
+]

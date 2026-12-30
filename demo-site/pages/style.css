@@ -1,0 +1,13 @@
+body { margin: 0; font: 17px/1.55 Georgia, serif; color: #17323a; background: #e9f0ea; }
+header { display: flex; gap: .1rem 1.5rem; justify-content: space-between; align-items: baseline; padding: 1rem 1.25rem; flex-wrap: wrap; }
+header a { color: inherit; text-decoration: none; font-size: .95rem; }
+header nav { display: flex; gap: 1.1rem; }
+header .name { font-weight: bold; font-size: 1.2rem; }
+main { padding: 0 1.25rem 2rem; max-width: 40rem; }
+h1 { font-size: 2rem; line-height: 1.12; letter-spacing: -.01em; margin: 1.2rem 0 .8rem; text-wrap: balance; }
+h2 { font-size: 1.2rem; margin: 1.6rem 0 .3rem; }
+img { display: block; width: 100%; height: auto; margin: 1.2rem 0; }
+a { color: #0b6172; }
+table { width: 100%; border-collapse: collapse; } th { text-align: left; font-weight: normal; } td { text-align: right; } th, td { padding: .6rem 0; border-bottom: 1px solid #a9c1b9; }
+label { display: block; margin: .8rem 0 .2rem; } input, textarea { width: 100%; box-sizing: border-box; font: inherit; padding: .5rem; border: 1px solid #6f8f8a; background: #fff; } button { margin-top: .8rem; font: inherit; padding: .5rem 1.2rem; background: #17323a; color: #fff; border: 0; }
+footer { padding: 1rem 1.25rem; background: #17323a; color: #dce9e2; font-size: .9rem; } footer a { color: inherit; } footer p { margin: .2rem 0; }

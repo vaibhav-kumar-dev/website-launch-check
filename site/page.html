@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Website launch check, a Claude skill by Vaibhav Kumar</title>
+<meta name="description" content="A Claude skill that looks at a website before it goes live and writes one checklist card. Plant a mistake and see if the check finds it.">
+<meta property="og:title" content="Website launch check, a Claude skill">
+<meta property="og:image" content="https://vaibhav-kumar-dev.github.io/website-launch-check/cover.jpg">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23fdfdfb'/%3E%3Ccircle cx='16' cy='7' r='3' fill='%2372858e'/%3E%3Cpath d='M6 16h20M6 23h20' stroke='%23c4161f' stroke-width='3' stroke-dasharray='3 3'/%3E%3C/svg%3E">
+<style>/*REPORT*/</style>
+<style>
+:root { --panel: #55656e; --engraved: #f4f6f2; color-scheme: light; }
+* { box-sizing: border-box; }
+body { font: 400 1rem/1.55 "B612", Verdana, sans-serif; color: #101416; }
+a { color: inherit; }
+:focus-visible { outline: 3px solid #ffb81c; outline-offset: 3px; }
+.cockpit { display: grid; grid-template-columns: 23.5rem 19.5rem minmax(0, 40rem); grid-template-areas: "say screen card" "panel screen card"; grid-template-rows: auto 1fr; justify-content: center; align-items: start; gap: 1.6rem 2rem; padding: 2.2rem 1.6rem 3rem; }
+.say { grid-area: say; color: #fff; }
+.say h1 { margin: 0; font-size: 2.15rem; line-height: 1.15; letter-spacing: -.01em; text-wrap: balance; }
+.say p { margin: .8rem 0 0; }
+
+.panel { grid-area: panel; background: var(--panel); color: var(--engraved); border-radius: 10px; padding: 1.1rem 1.1rem 1.2rem; position: relative; box-shadow: inset 0 0 0 1px #ffffff24, 0 2px 0 #2f3b41; }
+.panel::before, .panel::after { content: ""; position: absolute; bottom: .5rem; width: .6rem; height: .6rem; border-radius: 50%; background: linear-gradient(40deg, #0000 43%, #20292d 44% 56%, #0000 57%), #a7b1b5; } .panel::before { left: .5rem; } .panel::after { right: .5rem; }
+.panel fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+.panel fieldset + fieldset { margin-top: .9rem; }
+.panel legend { display: flex; align-items: center; gap: .6rem; width: 100%; padding: 0; font-size: .85rem; }
+.panel legend::before, .panel legend::after { content: ""; flex: 1; height: .45rem; border: solid #f4f6f299; border-width: 1px 0 0 1px; } .panel legend::after { border-width: 1px 1px 0 0; }
+.switches { display: grid; grid-template-columns: repeat(auto-fit, minmax(4.6rem, 1fr)); gap: .2rem .4rem; }
+.switches label { display: grid; justify-items: center; align-content: start; gap: .35rem; padding: .35rem 0 .2rem; font-size: .74rem; line-height: 1.3; text-align: center; cursor: pointer; text-wrap: balance; }
+.switches input { appearance: none; position: relative; width: 2.3rem; height: 2.9rem; margin: 0; cursor: pointer; background: radial-gradient(circle at 50% 50%, #232c30 0 .52rem, #8b979c .55rem .78rem, #3a464c .82rem .9rem, #0000 .93rem); border-radius: 6px; }
+.switches input::after { content: ""; position: absolute; left: 50%; top: 50%; width: .62rem; height: 1.35rem; margin-left: -.31rem; border-radius: .35rem .35rem .2rem .2rem; background: linear-gradient(90deg, #8d989c, #f3f6f6 40%, #7f8a8f); transform-origin: 50% 0; transform: rotate(0deg) translateY(0); box-shadow: 0 2px 3px #0008; transition: transform .12s; }
+.switches input:checked::after { transform: rotate(180deg); background: linear-gradient(90deg, #d08a00, #ffd672 40%, #c07f00); box-shadow: 0 -2px 3px #0008; }
+.display { margin: 1rem 0 .9rem; min-height: 4.1rem; padding: .6rem .8rem; background: #0d1412; color: #c9f2d2; border-radius: 4px; box-shadow: inset 0 0 0 2px #2a3438; font-size: .85rem; line-height: 1.45; }
+.check { display: grid; place-items: center; width: 100%; min-height: 3.6rem; font: 700 1.1rem "B612", Verdana, sans-serif; color: #7b888e; background: #161c1f; border: 4px solid #2b363b; border-radius: 5px; box-shadow: inset 0 0 0 1px #59666c; cursor: pointer; }
+.check.lit { color: #ffc23d; text-shadow: 0 0 12px #ffb81c88; }
+.check:disabled { cursor: progress; color: #c9f2d2; }
+
+.screen { grid-area: screen; color: #fff; font-size: .85rem; position: sticky; top: 1.5rem; }
+.glass { background: #14191b; border-radius: 26px; padding: .8rem .7rem 1.2rem; }
+.address { display: block; width: 100%; margin-bottom: .5rem; padding: .35rem .7rem; border-radius: 99px; background: #2b3336; color: #dfe6e4; font-size: .72rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.address.wrong { background: #b3121d; color: #fff; }
+.view { position: relative; height: 34rem; overflow: hidden; background: #fff; border-radius: 6px; }
+.view iframe { border: 0; width: 100%; height: 100%; transform-origin: 0 0; display: block; }
+.screen p { margin: .8rem .3rem 0; }
+
+.result { grid-area: card; min-width: 0; }
+.result .card { margin: 0; max-width: none; }
+.result.old .card > * { opacity: .38; } .result.old .card .verdict { visibility: hidden; } .result.old .card::after { content: "The switches have changed. Check again."; position: absolute; inset: 9.2rem 2.6rem auto; padding: .9rem 1rem; background: #ffb81c; font-weight: 700; text-align: center; }
+.after { display: flex; flex-wrap: wrap; gap: .4rem 1.4rem; margin: 1rem .3rem 0; color: #fff; font-size: .88rem; }
+.after p { margin: 0; flex-basis: 100%; }
+.after button { font: inherit; color: inherit; background: none; border: 0; padding: 0; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+
+.more { background: #fdfdfb; padding: 3.2rem 1.6rem 3.4rem; }
+.more > div { max-width: 47rem; margin: 0 auto; }
+.more h2 { margin: 0 0 .9rem; font-size: 1.45rem; } .more div > h2:not(:first-child) { margin-top: 2.6rem; }
+.more dl { margin: 0; display: grid; gap: .55rem; }
+.more dl div { display: flex; align-items: last baseline; gap: .45rem; } .more dt { font-weight: 700; } .more dd { margin: 0; max-width: 62%; text-align: right; }
+.more dl i { flex: 1 1 1.2rem; min-width: 1.2rem; height: 3px; background: radial-gradient(circle at 1.5px 1.5px, currentColor 1.1px, #0000 1.6px) 0 0 / 8px 3px repeat-x; }
+.more pre { margin: .8rem 0; padding: .9rem 1rem; background: #e7ecea; font: .85rem/1.6 ui-monospace, "Cascadia Mono", Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.more p { margin: .8rem 0 0; }
+.more .end { margin-top: 2.8rem; padding-top: 1rem; border-top: 2px solid; font-size: .88rem; }
+
+@media (max-width: 86rem) { .cockpit { grid-template-columns: 23.5rem minmax(0, 40rem); grid-template-areas: "say card" "panel card" "screen card"; grid-template-rows: auto auto 1fr; } .screen { position: static; } .view { height: 27rem; } }
+@media (max-width: 56rem) { .cockpit { grid-template-columns: minmax(0, 36rem); grid-template-areas: "say" "panel" "card" "screen"; padding: 1.5rem 1rem 2.4rem; } .say h1 { font-size: 1.85rem; } .result .card { border-radius: 16px; } .result.old .card::after { inset-inline: 1.2rem; } .view { height: 30rem; } }
+@media (max-width: 30rem) { .more dl div { flex-wrap: wrap; } .more dl i { display: none; } .more dd { max-width: none; text-align: left; flex-basis: 100%; } }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+@media print { .say, .panel, .screen, .after, .more { display: none; } .cockpit { display: block; padding: 0; } }
+</style>
+</head>
+<body>
+<div class="cockpit">
+<div class="say">
+<h1>Plant a mistake and see if the check finds it</h1>
+<p>This is a Claude skill that looks at a website before it goes live and writes one checklist card for the owner. Try it on a small kayak school.</p>
+</div>
+<form class="panel" aria-label="Mistakes on the sample website">
+<div id="groups"></div>
+<p class="display" role="status"></p>
+<button class="check">Check the site</button>
+</form>
+<aside class="screen" aria-label="The sample website">
+<div class="glass"><span class="address"></span><div class="view"><iframe title="The sample website of a kayak school" sandbox="allow-same-origin"></iframe></div></div>
+<p>The sample website, as a visitor sees it. Its links work.</p>
+</aside>
+<div class="result"><div id="card"><!--CARD--></div>
+<div class="after"><p>The kayak school is made up. The check is not: the button runs the Python script of the skill right here in your browser. One line is Claude's own part. Comparing prices takes a reader, so on this page that line was written beforehand.</p><button type="button" id="open">Open the card by itself</button><button type="button" id="print">Print it</button></div>
+</div>
+</div>
+<div class="more"><div>
+<h2>What Claude does with the skill</h2>
+<dl>
+<div><dt>Opens the website</dt><i></i><dd>like a visitor, up to 60 pages</dd></div>
+<div><dt>Runs the script</dt><i></i><dd>about 30 points, from Google to private files</dd></div>
+<div><dt>Reads the pages</dt><i></i><dd>for prices, dates and promises that do not agree</dd></div>
+<div><dt>Writes the card</dt><i></i><dd>before launch, first week, by hand</dd></div>
+<div><dt>Checks again</dt><i></i><dd>after the fixes, with a bar where something changed</dd></div>
+<div><dt>Never</dt><i></i><dd>sends a form, logs in or changes the site</dd></div>
+</dl>
+<h2>Put it into Claude</h2>
+<p>In the Claude app, download <a href="website-launch-check.skill" download>the skill file</a> and add it under Skills in the settings. In Claude Code:</p>
+<pre>git clone https://github.com/vaibhav-kumar-dev/website-launch-check
+cp -r website-launch-check/skill/website-launch-check ~/.claude/skills/</pre>
+<p>Then ask in your own words, for example: "We go live tomorrow. Is https://your-website.com ready?"</p>
+<p>The script needs Python and a computer that may open the website. Where Claude cannot do that, the skill tells it to go through the points with its web tools and to say which ones it could not check.</p>
+<p class="end">Built by Vaibhav Kumar. <a href="https://github.com/vaibhav-kumar-dev/website-launch-check">Code, tests and the skill on GitHub</a></p>
+</div></div>
+<script type="application/json" id="data">/*DATA*/</script>
+<script type="module">
+const data = JSON.parse(document.getElementById("data").textContent);
+const $ = (s) => document.querySelector(s);
+const [form, display, button, result, card, frame, address] = [".panel", ".display", ".check", ".result", "#card", "iframe", ".address"].map($);
+const home = "https://slackwater-kayaks.example/";
+let page = "", full = data.full, python;
+
+// Switches
+for (const place of new Set(data.mistakes.map((m) => m.place))) {
+  const group = document.createElement("fieldset");
+  group.innerHTML = `<legend>${place}</legend><div class="switches"></div>`;
+  for (const m of data.mistakes.filter((m) => m.place === place)) {
+    const label = document.createElement("label");
+    label.innerHTML = `<input type="checkbox" role="switch" value="${m.id}"${data.chosen.includes(m.id) ? " checked" : ""}><span>${m.label}</span>`;
+    group.lastChild.append(label);
+  }
+  $("#groups").append(group);
+}
+const chosen = () => [...form.querySelectorAll("input:checked")].map((i) => i.value);
+const on = () => data.mistakes.filter((m) => chosen().includes(m.id));
+
+// The sample website, drawn from the same files and the same mistakes that the script gets
+const text = (name) => new TextDecoder().decode(Uint8Array.from(atob(data.files[name]), (c) => c.charCodeAt(0)));
+function show(to) {
+  page = to;
+  const name = `${page}index.html`;
+  let html = data.files[name] ? text(name) : text("404.html");
+  const type = (n) => (n.endsWith(".svg") ? "image/svg+xml" : "image/png");
+  for (const m of on()) for (const edit of m.edits) if (edit.in === "*" || edit.in === name) html = html.replaceAll(edit.find, edit.put);
+  const phone = html.includes('name="viewport"');
+  html = html.replaceAll("{{year}}", new Date().getFullYear())
+    .replace('<link rel="stylesheet" href="/style.css">', `<style>${text("style.css")}</style>`)
+    .replace(/<script.*?<\/script>/gs, "")
+    .replace(/src="\/([^"]+)"/g, (_, src) => { const n = src.replace("-original", ""); return `src="data:${type(n)};base64,${data.files[n]}"`; });
+  frame.onload = () => frame.contentDocument.addEventListener("click", (e) => {
+    const link = e.target.closest?.("a, button");
+    if (!link) return;
+    e.preventDefault();
+    if (link.tagName === "BUTTON") return void (display.textContent = "The sample form goes nowhere. Forms are the one thing a person has to try.");
+    const url = new URL(link.getAttribute("href"), home);
+    if (url.origin + "/" === home) return show(url.pathname.slice(1));
+    if (url.protocol !== "https:") return void (display.textContent = `This link opens ${url.protocol === "tel:" ? "the phone" : "the mail program"}.`);
+    address.textContent = url.host + url.pathname;
+    address.classList.add("wrong");
+    display.textContent = url.host.startsWith("staging") ? "The visitor is on the test site now, and does not know it." : "This link leaves the sample website.";
+  });
+  frame.srcdoc = html;
+  const wide = phone ? 1 : frame.parentElement.clientWidth / 980;
+  Object.assign(frame.style, phone ? { width: "100%", height: "100%", transform: "none" } : { width: "980px", height: `${100 / wide}%`, transform: `scale(${wide})` });
+  address.textContent = home.slice(8) + page;
+  address.classList.toggle("wrong", !data.files[name]);
+}
+form.addEventListener("change", (e) => {
+  const m = data.mistakes.find((m) => m.id === e.target.value);
+  show(m.page);
+  display.textContent = e.target.checked ? m.see : `Put right: ${m.label[0].toLowerCase()}${m.label.slice(1)}.`;
+  result.classList.add("old");
+  button.classList.add("lit");
+  button.textContent = "Check again";
+});
+
+// The check itself: the files of the skill, run by Python in the browser
+async function start() {
+  const { loadPyodide } = await import("https://cdn.jsdelivr.net/npm/pyodide@314.0.8/pyodide.mjs");
+  const py = await loadPyodide();
+  const put = (path, base64) => { py.FS.mkdirTree(path.slice(0, path.lastIndexOf("/"))); py.FS.writeFile(path, Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))); };
+  for (const [name, content] of Object.entries(data.skill)) put(`/skill/${name}`, content);
+  for (const [name, content] of Object.entries(data.files)) put(`/demo/pages/${name}`, content);
+  py.FS.writeFile("/demo/mistakes.json", JSON.stringify(data.mistakes));
+  put("/demo/sample.py", data.sample);
+  py.runPython(`
+import sys, json
+sys.path[:0] = ["/skill/scripts", "/demo"]
+import check, report, sample
+last = json.loads(${JSON.stringify(JSON.stringify(data.last))})
+def run(chosen):
+    global last
+    now = check.result(check.Site(sample.HOME, web=sample.web(chosen)).check(), last)
+    now["read"] = sample.read(chosen, last["read"])
+    last = now
+    return report.build(now)
+`);
+  return py.globals.get("run");
+}
+form.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (button.disabled) return;
+  button.disabled = true;
+  try {
+    if (!python) { button.textContent = "Starting Python, about 5 MB"; python = start(); }
+    const run = await python;
+    button.textContent = "Checking";
+    await new Promise((done) => setTimeout(done, 30));
+    full = run(chosen());
+    card.innerHTML = full.slice(full.indexOf("<main"), full.indexOf("</main>") + 7);
+    result.classList.remove("old");
+    display.textContent = `The card is new. ${card.querySelector(".verdict").textContent}`;
+    if (matchMedia("(max-width: 56rem)").matches) card.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  } catch (error) {
+    console.error(error);
+    python = undefined;
+    display.textContent = "Python did not start, so the card is still the old one. Check the connection and press again.";
+  }
+  button.disabled = false;
+  button.classList.remove("lit");
+  button.textContent = "Check the site";
+});
+const alone = () => URL.createObjectURL(new Blob([full], { type: "text/html" }));
+$("#open").onclick = () => window.open(alone());
+$("#print").onclick = () => print();
+display.textContent = `${data.chosen.length} mistakes are planted, and the card has them. Flip a switch to change something.`;
+show("");
+</script>
+</body>
+</html>
