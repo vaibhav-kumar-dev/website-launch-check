@@ -254,5 +254,86 @@ class CarelessAddresses(unittest.TestCase):
         self.assertIn("写真.jpg", one(data, "alt")["where"][0])
 
 
+class Corners(unittest.TestCase):
+    """Small things that no other test reaches."""
+
+    def test_an_address_goes_over_the_wire_the_way_a_browser_sends_it(self):
+        self.assertEqual(check.sendable("https://bücher.example/über uns/?q=tee & kaffee"), "https://xn--bcher-kva.example/%C3%BCber%20uns/?q=tee%20&%20kaffee")
+        self.assertEqual(check.sendable("https://x.example/a%20b?c=%C3%BC"), "https://x.example/a%20b?c=%C3%BC")
+        self.assertEqual(check.join("https://x.example/", "http://["), "")
+
+    def test_the_weight_of_a_file_is_what_the_server_says(self):
+        self.assertEqual(check.weight((200, "", {"content-length": "8000000"}, b"x" * 10, 0)), 8_000_000)
+        self.assertEqual(check.weight((200, "", {"content-length": "soon"}, b"x" * 10, 0)), 10)
+
+    def test_the_address_without_a_query_is_the_one_that_stays(self):
+        pages = small('<a href="/list/?sort=price">Sorted</a> <a href="/list/">List</a>'); pages["/list/"] = html("List")
+        self.assertEqual(sorted(p["url"].split("example")[1] for p in look(pages, loose=("/list/",))["pages"]), ["/", "/about/", "/list/", "/privacy/"])
+
+    def test_a_start_that_ends_somewhere_else_is_said_plainly(self):
+        moved = lambda url, follow: (200, "https://parked.example/", {"content-type": HTML}, b"<title>For sale</title>", 0.1)
+        self.assertIn("ends at https://parked.example/", check.result(check.Site("https://www.brightwater.example/", web=moved).check())["findings"][0]["why"])
+        gone = lambda url, follow: (0, url, {"error": "no such name"}, b"", 0.1)
+        self.assertIn("no such name", check.result(check.Site("https://www.brightwater.example/", web=gone).check())["findings"][0]["why"])
+
+    def test_a_charset_nobody_knows_does_not_end_the_check(self):
+        pages = small(); pages["/"] = (200, "text/html; charset=klingon-8", html("Brightwater").encode())
+        self.assertEqual(bad(look(pages)), set())
+
+
+class EveryPoint(unittest.TestCase):
+    """One small site for each point of the list that the sample website does not have as a mistake."""
+
+    def test_http_parts_on_an_https_page(self):
+        self.assertEqual(one(look(small('<img src="http://www.brightwater.example/old.png" alt="Old">')), "mixed")["level"], "stop")
+
+    def test_a_wrong_address_that_answers_as_if_it_were_right(self):
+        real = fake(small())
+        web = lambda url, follow: (200, url, {"content-type": HTML}, html("Oops").encode(), 0.1) if "does-not-exist" in url else real(url, follow)
+        self.assertEqual(one(check.result(check.Site("https://www.brightwater.example/", web=web).check()), "missing")["level"], "soon")
+
+    def test_no_sitemap(self):
+        pages = small(); del pages["/sitemap.xml"]
+        self.assertEqual(one(look(pages), "sitemap")["level"], "soon")
+
+    def test_a_canonical_that_points_to_another_website(self):
+        pages = small(); pages["/about/"] = html("About us").replace("<title>", '<link rel="canonical" href="https://staging.brightwater.example/about/"><title>')
+        self.assertEqual(one(look(pages), "canonical")["level"], "stop")
+
+    def test_titles_and_headlines(self):
+        pages = small(); pages["/about/"] = html("Brightwater")
+        pages["/privacy/"] = html("Privacy").replace("<title>Privacy</title>", "<title></title>").replace("<h1>Privacy</h1>", "<h2>Privacy</h2>")
+        data = look(pages)
+        self.assertEqual(len(one(data, "titles")["where"]), 3, "two pages share a title and one has none")
+        self.assertEqual(one(data, "headline")["where"], ["https://www.brightwater.example/privacy/"])
+
+    def test_a_site_that_collects_data_needs_a_privacy_page(self):
+        form = '<form action="/send"><label for="m">Mail</label><input id="m" name="email" type="email"><input name="phone" placeholder="Phone"></form>'
+        pages = {k: (v.replace('<a href="/privacy/">Privacy</a>', "") if isinstance(v, str) else v) for k, v in small(form).items() if k != "/privacy/"}
+        data = look(pages)
+        self.assertEqual(one(data, "privacy")["level"], "stop")
+        self.assertEqual(one(data, "labels")["where"], ["https://www.brightwater.example/: phone"])
+        self.assertEqual(one(data, "forms")["level"], "ask")
+
+    def test_the_old_google_analytics(self):
+        self.assertEqual(one(look(small(tag='<script>ga("create", "UA-1234567-1")</script>')), "oldcounter")["level"], "soon")
+
+    def test_buttons_and_links_need_a_name_and_a_place_to_go(self):
+        data = look(small('<button><svg viewBox="0 0 9 9"><path d="M0 0"/></svg></button> <a href="#">More</a> <a href="mailto:hello">Mail us</a> <a href="http://[">Broken</a>'))
+        self.assertEqual(one(data, "names")["level"], "soon")
+        self.assertEqual(one(data, "empty")["level"], "soon")
+        self.assertEqual(len(one(data, "dead")["where"]), 2, "the mail link without an address, and the link nobody can read")
+
+    def test_the_small_things_in_the_head(self):
+        bare = lambda v: v.replace('<link rel="icon" href="/icon.svg">', "").replace('<meta property="og:image" content="/share.png">', "").replace('<html lang="en">', "<html>") if isinstance(v, str) else v
+        data = look({k: bare(v) for k, v in small().items()})
+        self.assertEqual([one(data, id)["level"] for id in ("icon", "sharing", "language")], ["soon", "soon", "soon"])
+
+    def test_a_picture_in_noscript_is_not_looked_at(self):
+        asked = []
+        self.assertEqual(bad(look(small('<noscript><img src="/lazy.jpg"></noscript>'), asked=asked)), set())
+        self.assertEqual([u for u in asked if "lazy" in u], [])
+
+
 if __name__ == "__main__":
     unittest.main()
