@@ -32,6 +32,8 @@ It opens up to 60 pages (`--max` changes that) and looks at about 30 points. Eac
 | `ask` | only a person can check it |
 | `fine` | checked, nothing to do |
 
+If it says that the check cannot read the website (status 401, 403, 429 or 503), a firewall or a bot protection is turning the script away. Open the address with your web tool or a browser. If it loads there, the site is not down: go through the points by hand and say that the script was shut out.
+
 If the script cannot reach the site because this computer may not open websites, say so. Then open the pages with whatever web tool you have and go through the same points by hand. Do not guess a result for a point that you could not check: leave it out and say which ones are missing.
 
 If it reports pages with almost no text, JavaScript builds them. Look at those in a browser before you believe what the script says about their titles, headlines and links.
@@ -67,7 +69,9 @@ The script goes by rules, and rules have exceptions. Go through every `stop` and
 
 - On a test address it is right that Google stays away. The script says so. Then the point to check is the plan for the day of the move.
 - A page can be hidden from Google on purpose, for example a thank-you page or a basket.
-- An answer like 403 or 429 from another website is not a dead link. The script leaves those out; do not add them.
+- An answer like 403, 429 or 999 from another website is not a dead link: big sites such as LinkedIn turn checks away. The script leaves those out, and server errors of other websites too; do not add them.
+- The same page under many addresses with a question mark, like a shop list sorted in five ways, counts once.
+- Links that do something when they are opened, like "add to basket" or "log out", are never opened. Try those by hand.
 
 Change a level in findings.json if you have a reason, and add the reason to `why`. Never lower one to make the page look better.
 

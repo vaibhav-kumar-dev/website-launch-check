@@ -12,9 +12,9 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime
 from html.parser import HTMLParser
 from urllib.error import HTTPError, URLError
-from urllib.parse import urldefrag, urljoin, urlsplit, urlunsplit
+from urllib.parse import quote, urldefrag, urljoin, urlsplit, urlunsplit
 
-AGENT = "Mozilla/5.0 (compatible; website-launch-check/1.0)"
+AGENT = "Mozilla/5.0 (compatible; website-launch-check/1.1)"
 LEFTOVERS = [
     (r"lorem ipsum|dolor sit amet", "Lorem ipsum"),
     (r"\bhello world!|welcome to wordpress\. this is your first post", "The WordPress sample post"),
@@ -28,6 +28,14 @@ LEFTOVERS = [
 STAGING = re.compile(r"^(?:localhost|127\.|0\.0\.0\.0|192\.168\.|10\.)|(?:^|\.)(?:staging|stage|dev|test|preview|local|beta)\d*\.|\.(?:local|test)$|(?:wpengine|kinsta|cloudwaysapps|flywheelsites|myftpupload|netlify\.app|vercel\.app|pantheonsite)\b", re.I)
 OPEN_FILES = [("/.env", r"^\s*[A-Z_]+\s*="), ("/.git/config", r"\[core\]"), ("/wp-config.php.bak", r"DB_PASSWORD"), ("/wp-config.php~", r"DB_PASSWORD"), ("/backup.sql", r"INSERT INTO|CREATE TABLE"), ("/debug.log", r"PHP (?:Warning|Notice|Fatal)"), ("/wp-content/debug.log", r"PHP (?:Warning|Notice|Fatal|Deprecated)")]
 BIG_IMAGE, HEAVY_PAGE = 500_000, 4_000_000
+COUNTERS = [  # visit counters that are not Google's, and site builders that count by themselves
+    (r"plausible\.io/js/|<script[^>]+data-domain=", "Plausible"), (r"cdn\.usefathom\.com", "Fathom"), (r"matomo\.js|piwik\.js|_paq\.push", "Matomo"),
+    (r"static\.cloudflareinsights\.com/beacon", "Cloudflare Web Analytics"), (r"scripts\.simpleanalyticscdn\.com", "Simple Analytics"),
+    (r"umami\.is/script\.js|data-website-id=", "Umami"), (r"gc\.zgo\.at/count\.js", "GoatCounter"), (r"static\.getclicky\.com", "Clicky"),
+    (r"js\.hs-scripts\.com|js\.hs-analytics\.net", "HubSpot"), (r"clarity\.ms/tag", "Microsoft Clarity"),
+    (r"ShopifyAnalytics|cdn\.shopify\.com/s/trekkie", "Shopify"), (r"Static\.SQUARESPACE_CONTEXT", "Squarespace"), (r"static\.parastorage\.com", "Wix"),
+]
+ACTS = re.compile(r"(?i)[?&](?:add-to-cart|remove_item|undo_item|add_to_wishlist|_wpnonce|replytocom)=|[?&]action=(?:logout|delete|trash|remove)\b|/(?:logout|log-out|signout|sign-out)/?(?:[?#]|$)")  # links that do something when they are opened
 
 
 def many(things, one, more):
@@ -35,19 +43,43 @@ def many(things, one, more):
     return "Yes" if not n else f"{n} {one if n == 1 else more}"
 
 
+def join(base, link):
+    """urljoin that survives an address nobody can read. Then it gives back nothing."""
+    try: return urljoin(base, link.strip())
+    except ValueError: return ""
+
+
+def sendable(url):
+    """The address the way a browser sends it: a space becomes %20 and ü becomes %C3%BC. Links are often typed like that."""
+    p = urlsplit(url)
+    host = p.netloc
+    if not host.isascii():
+        try: host = host.encode("idna").decode("ascii")
+        except UnicodeError: pass
+    return urlunsplit((p.scheme, host, quote(p.path, safe="/%:@!$&'()*+,;=~-._"), quote(p.query, safe="/%:@!$&'()*+,;=?~-._"), ""))
+
+
+def weight(answer):
+    """Bytes of a file. The check stops reading after 3 MB, so it also looks at what the server says."""
+    said = answer[2].get("content-length", "")
+    return max(len(answer[3]), int(said) if said.isdigit() else 0)
+
+
 class Page(HTMLParser):
     def __init__(self, url, body):
         super().__init__(convert_charrefs=True)
         self.url, self.title, self.lang, self.metas, self.links, self.images, self.assets, self.scripts = url, "", None, [], [], [], [], []
         self.h1, self.forms, self.canonical, self.icon, self.words, self.labels, self.unnamed = [], [], None, False, [], set(), 0
-        self._in, self._skip, self._form, self._name, self._raw = None, 0, None, None, body
+        self._in, self._skip, self._form, self._name, self._raw, self._svg, self._noscript, self._was = None, 0, None, None, body, 0, 0, None
         self.feed(body)
         self.text = re.sub(r"\s+", " ", " ".join(self.words)).strip()
 
     def handle_starttag(self, tag, pairs):
         a = {k: (v or "") for k, v in pairs}
         if tag == "html": self.lang = a.get("lang")
-        elif tag == "title": self._in = "title"
+        elif tag == "title":
+            if self._svg: self._was, self._in = self._in, "icon"  # the name of an icon is not the title of the page
+            else: self._in = "title"
         elif tag == "h1": self._in = "h1"; self.h1.append("")
         elif tag == "meta": self.metas.append(a)
         elif tag == "link":
@@ -59,30 +91,42 @@ class Page(HTMLParser):
             self._skip += 1
             if a.get("src"): self.assets.append(a["src"]); self.scripts.append(a["src"])
             else: self._in = "script"; self.scripts.append("")
-        elif tag in ("style", "noscript", "template"): self._skip += 1
+        elif tag in ("style", "noscript", "template"): self._skip += 1; self._noscript += tag == "noscript"
         elif tag == "a":
             self.links.append(a.get("href")); self._name = ["a", bool(a.get("aria-label") or a.get("title"))]
         elif tag == "button": self._name = ["button", bool(a.get("aria-label") or a.get("title"))]
         elif tag == "img":
             src = a.get("src") or a.get("data-src") or a.get("data-lazy-src") or ""
-            if src and not src.startswith("data:"): self.images.append((src, a.get("alt")))
+            pixel = a.get("width") in ("0", "1") or a.get("height") in ("0", "1")  # it counts visits and shows nothing
+            if src and not src.startswith("data:") and not pixel and not self._noscript: self.images.append((src, a.get("alt")))
             if self._name and a.get("alt"): self._name[1] = True
-        elif tag in ("iframe", "video", "source", "audio") and a.get("src"): self.assets.append(a["src"])
+        elif tag in ("iframe", "video", "source", "audio") and a.get("src") and not self._noscript: self.assets.append(a["src"])
         elif tag == "form": self._form = {"action": a.get("action", ""), "fields": []}; self.forms.append(self._form)
         elif tag == "label": self.labels.add(a.get("for", ""))
         if tag in ("input", "textarea", "select") and self._form is not None and a.get("type", "text") not in ("hidden", "submit", "button", "image", "reset"):
             self._form["fields"].append({"id": a.get("id"), "named": bool(a.get("aria-label") or a.get("aria-labelledby") or a.get("title")), "what": a.get("name") or a.get("placeholder") or a.get("type", tag)})
-        if tag == "svg" and self._name and a.get("aria-label"): self._name[1] = True
+        if tag == "svg":
+            self._svg += 1
+            if self._name and a.get("aria-label"): self._name[1] = True
 
     def handle_endtag(self, tag):
-        if tag in ("title", "h1"): self._in = None
-        elif tag in ("script", "style", "noscript", "template"): self._skip = max(0, self._skip - 1); self._in = None
+        if tag == "title" and self._in == "icon": self._in = self._was
+        elif tag in ("title", "h1"): self._in = None
+        elif tag == "svg":
+            self._svg = max(0, self._svg - 1)
+            if not self._svg and self._in == "icon": self._in = self._was
+        elif tag in ("script", "style", "noscript", "template"):
+            self._skip = max(0, self._skip - 1); self._in = None
+            if tag == "noscript": self._noscript = max(0, self._noscript - 1)
         elif tag == "form": self._form = None
         elif tag in ("a", "button") and self._name:
             if self._name[0] == tag and not self._name[1]: self.unnamed += 1
             if self._name[0] == tag: self._name = None
 
     def handle_data(self, data):
+        if self._in == "icon":  # it names the link around it, and it is no text on the page
+            if self._name and data.strip(): self._name[1] = True
+            return
         if self._in == "title": self.title += data
         elif self._in == "script": self.scripts[-1] += data
         if self._in == "h1": self.h1[-1] += data
@@ -101,6 +145,7 @@ class Site:
         parts = urlsplit(start if "://" in start else "https://" + start)
         self.start = urlunsplit((parts.scheme, parts.netloc, parts.path or "/", parts.query, ""))
         self.host, self.scheme, self.limit = parts.hostname, parts.scheme, limit
+        self.folder = parts.path[: parts.path.rfind("/") + 1] or "/"  # a site that lives in a folder ends there
         self.web = web  # the tests and the demo page answer for a website that does not exist
         self.pages, self.answers, self.findings = {}, {}, []
 
@@ -118,13 +163,16 @@ class Site:
         opener = build_opener(HTTPSHandler(context=ssl.create_default_context()), *([] if follow else [Stay()]))
         began = time.time()
         try:
-            with opener.open(Request(url, headers={"User-Agent": AGENT, "Accept": "*/*"}, method=method), timeout=20) as r:
-                result = (r.status, r.url, {k.lower(): v for k, v in r.headers.items()}, r.read(most), time.time() - began)
+            sent = sendable(url)
+            with opener.open(Request(sent, headers={"User-Agent": AGENT, "Accept": "*/*"}, method=method), timeout=20) as r:
+                result = (r.status, url if r.url == sent else r.url, {k.lower(): v for k, v in r.headers.items()}, r.read(most), time.time() - began)
         except HTTPError as e:
-            result = (e.code, url, {k.lower(): v for k, v in e.headers.items()}, e.read(200_000), time.time() - began)
+            try: body = e.read(200_000)
+            except Exception: body = b""
+            result = (e.code, url, {k.lower(): v for k, v in (e.headers or {}).items()}, body, time.time() - began)
         except ssl.SSLError as e: result = (0, url, {"error": f"certificate: {e.reason}"}, b"", time.time() - began)
         except URLError as e: result = (0, url, {"error": f"certificate: {e.reason.reason}" if isinstance(e.reason, ssl.SSLError) else str(e.reason)}, b"", time.time() - began)
-        except (OSError, ValueError) as e: result = (0, url, {"error": str(e)}, b"", time.time() - began)
+        except Exception as e: result = (0, url, {"error": str(e) or type(e).__name__}, b"", time.time() - began)  # one odd address must not end the whole check
         self.answers[key] = result
         return result
 
@@ -133,8 +181,12 @@ class Site:
         with ThreadPoolExecutor(8) as pool: return list(pool.map(self.ask, urls))
 
     def mine(self, url):
-        host = urlsplit(url).hostname or ""
+        try: host = urlsplit(url).hostname or ""
+        except ValueError: return False
         return host.removeprefix("www.") == self.host.removeprefix("www.")
+
+    def inside(self, url):
+        return self.mine(url) and (urlsplit(url).path or "/").startswith(self.folder)
 
     def note(self, id, level, title, answer, why="", fix="", where=()):
         self.findings.append({"id": id, "level": level, "title": title, "answer": answer, "why": why, "fix": fix, "where": [str(w) for w in where][:40]})
@@ -147,8 +199,10 @@ class Site:
         for address in re.findall(r"(?im)^sitemap:\s*(\S+)", self.robots) or [urljoin(self.start, p) for p in ("/sitemap.xml", "/wp-sitemap.xml", "/sitemap_index.xml")]:
             self.read_sitemap(address, 0)
         for u in self.sitemap:
-            if self.mine(u) and u not in seen: seen.add(u); queue.append(u)
+            if self.inside(u) and u not in seen: seen.add(u); queue.append(u)
+        twins, copies = {}, {}  # the same page under many ?query addresses is opened a few times at most, and counts once
         while queue and len(self.pages) < self.limit:
+            queue = [u for u in queue if "?" not in u or copies.get(u.split("?")[0], 0) < 2]
             batch, queue = queue[: min(8, self.limit - len(self.pages))], queue[min(8, self.limit - len(self.pages)):]
             for url, (status, final, headers, body, seconds) in zip(batch, self.ask_all(batch)):
                 kind = headers.get("content-type", "")
@@ -158,12 +212,18 @@ class Site:
                     charset = re.search(r"charset=([\w-]+)", kind)
                     try: text = body.decode(charset.group(1) if charset else "utf-8", "replace")
                     except LookupError: text = body.decode("utf-8", "replace")
-                    page = self.pages[final] = Page(final, text)
+                    page = Page(final, text)
                     page.seconds, page.size, page.headers = seconds, len(body), headers
+                    same = (final.split("?")[0], page.title.strip(), page.meta("description") or "", " ".join(page.h1).strip())
+                    if same in twins:
+                        copies[same[0]] = copies.get(same[0], 0) + 1
+                        if "?" in final: continue
+                        del self.pages[twins[same]]  # keep the address without a query
+                    twins[same] = final; self.pages[final] = page
                     for link in page.links:
-                        if not link or re.match(r"(?i)(mailto|tel|javascript|sms|whatsapp):", link): continue
-                        to = urldefrag(urljoin(final, link))[0]
-                        if self.mine(to) and to not in seen and to.startswith("http") and not re.search(r"(?i)\.(pdf|jpe?g|png|gif|webp|avif|svg|zip|mp4|docx?|xlsx?|ics)$|/wp-(admin|login|json)", urlsplit(to).path):
+                        if not link or re.match(r"(?i)(mailto|tel|javascript|sms|whatsapp):", link) or ACTS.search(link): continue
+                        to = urldefrag(join(final, link))[0]
+                        if self.inside(to) and to not in seen and to.startswith("http") and not re.search(r"(?i)\.(pdf|jpe?g|png|gif|webp|avif|svg|zip|mp4|docx?|xlsx?|ics)$|/wp-(admin|login|json)", urlsplit(to).path):
                             seen.add(to); queue.append(to)
 
     def read_sitemap(self, address, depth):
@@ -180,8 +240,10 @@ class Site:
         self.crawl()
         pages = list(self.pages.values())
         if not pages:
-            status, _, headers, _, _ = self.ask(self.start)
-            self.note("opens", "stop", "The website opens", "No", f"{self.start} answered with {headers.get('error') or f'status {status}'}.", "Check the address, the domain settings and the server.")
+            status, final, headers, _, _ = self.ask(self.start)
+            if status in (401, 403, 429, 503): self.note("opens", "stop", "This check can read the website", "No", f"{self.start} answered with status {status}. That is often a firewall or a bot protection: it turns programs away, and people with a browser still get in.", "Open the address in a browser. If it loads there, the site is not down. Let the firewall pass this check for a moment, or go through the points by hand.")
+            elif status == 200: self.note("opens", "stop", "The website opens", "No", f"{self.start} ends at {final}, and that is another website or not a page.", "Check the address. If the site has moved, run this check on the new address.")
+            else: self.note("opens", "stop", "The website opens", "No", f"{self.start} answered with {headers.get('error') or f'status {status}'}.", "Check the address, the domain settings and the server.")
             return self
         self.testing = bool(STAGING.search(self.host))
         if self.testing: self.note("address", "ask", "The site is at its final address", "Not yet", f"{self.host} looks like a test address.", "Move it, then run this check again on the final address.")
@@ -204,10 +266,15 @@ class Site:
             except (OSError, ValueError): pass
         parts = self.host.removeprefix("www.").split(".")
         if len(parts) > 2 and len(parts[-2]) > 3: return self.wrong_address()  # a subdomain like shop.example.com has no www
-        other = self.start.replace("://www.", "://", 1) if self.host.startswith("www.") else self.start.replace("://", "://www.", 1)
-        a = self.ask(other, follow=False)
-        ok = a[0] in (301, 302, 307, 308) and urlsplit(urljoin(other, a[2].get("location", ""))).hostname == self.host
-        self.note("www", "fine" if ok else "soon", "With and without www is the same site", "Yes" if ok else "No answer" if a[0] == 0 else "Two sites", "" if ok else "People type both. Google may count them as two websites.", "" if ok else f"Redirect {urlsplit(other).hostname} to {self.host}.")
+        home = urlsplit(self.ask(self.start)[1])  # where the typed address ends is the real one, with or without www
+        real = home.hostname if home.hostname and self.mine(home.geturl()) else self.host
+        twin = real.removeprefix("www.") if real.startswith("www.") else "www." + real
+        try: port = f":{home.port}" if home.port else ""
+        except ValueError: port = ""
+        other = f"{home.scheme or self.scheme}://{twin}{port}/"
+        a = self.ask(other)
+        ok = a[0] != 0 and (urlsplit(a[1]).hostname or "") == real
+        self.note("www", "fine" if ok else "soon", "With and without www is the same site", "Yes" if ok else "No answer" if a[0] == 0 else "Two sites", "" if ok else "People type both. Google may count them as two websites.", "" if ok else f"Redirect {twin} to {real}.")
         self.wrong_address()
 
     def wrong_address(self):
@@ -220,7 +287,7 @@ class Site:
         whole = blocked or len(hidden) > len(pages) / 2 or self.start in hidden
         self.note("google", "ask" if whole and self.testing else "stop" if whole else "soon" if hidden else "fine", "Google may show the site", "Not yet" if whole and self.testing else "No" if whole else "Not every page" if hidden else "Yes", "The site tells search engines to stay away. That is right while you build and wrong when you launch." if whole else "These pages tell search engines to stay away." if hidden else "", ("Take the ban out of robots.txt. " if blocked else "") + ("In WordPress: Settings, Reading, untick \"Discourage search engines\"." if hidden else "") if whole or hidden else "", ["robots.txt"] * blocked + hidden)
         self.note("sitemap", "fine" if self.sitemap else "soon", "There is a sitemap", f"{len(self.sitemap)} pages" if self.sitemap else "No", "" if self.sitemap else "It tells search engines which pages there are.", "" if self.sitemap else "An SEO plugin makes one. Then add it in Google Search Console.")
-        away = [f"{p.url} points to {p.canonical}" for p in pages if p.canonical and not self.mine(urljoin(p.url, p.canonical))]
+        away = [f"{p.url} points to {p.canonical}" for p in pages if p.canonical and not self.mine(join(p.url, p.canonical))]
         if away: self.note("canonical", "stop", "Every page names its own address", "No", "These pages tell Google that the real page is on another website.", "Change the site address in the settings, or the canonical address in the SEO plugin.", away)
         for id, title, get, short in (("titles", "Every page has its own title", lambda p: p.title.strip(), "title"), ("descriptions", "Every page has its own description", lambda p: (p.meta("description") or "").strip(), "description")):
             none = [f"{p.url} has none" for p in pages if not get(p)]
@@ -255,18 +322,21 @@ class Site:
                 if re.match(r"(?i)tel:", link):
                     if len(re.sub(r"\D", "", link)) < 6: dead.append(f"{p.url}: the phone link \"{link}\"")
                     continue
-                if re.match(r"(?i)(sms|whatsapp):", link): continue
-                targets.setdefault(urldefrag(urljoin(p.url, link))[0], set()).add(p.url)
-            for src, _ in p.images: targets.setdefault(urljoin(p.url, src), set()).add(p.url)
-            for src in p.assets: targets.setdefault(urljoin(p.url, src), set()).add(p.url)
+                if re.match(r"(?i)(sms|whatsapp):", link) or ACTS.search(link): continue
+                to = join(p.url, link)
+                if not to: dead.append(f"{p.url}: the link \"{link[:80]}\""); continue
+                targets.setdefault(urldefrag(to)[0], set()).add(p.url)
+            for src, _ in p.images: targets.setdefault(join(p.url, src), set()).add(p.url)
+            for src in p.assets: targets.setdefault(join(p.url, src), set()).add(p.url)
+        targets.pop("", None)
         for url, on in targets.items():
             host = urlsplit(url).hostname or ""
             if not self.mine(url) and STAGING.search(host): staging += [f"{u} leads to {url}" for u in sorted(on)]
         check = [u for u in targets if u.startswith("http") and u not in self.pages and (self.mine(u) or not STAGING.search(urlsplit(u).hostname or ""))][:400]
         answers = dict(zip(check, self.ask_all(check)))
-        self.sizes = {u: len(a[3]) for u, a in answers.items() if a[0] == 200}
+        self.sizes = {u: weight(a) for u, a in answers.items() if a[0] == 200}
         for u, a in answers.items():
-            if a[0] in (404, 410) or (a[0] == 0 and self.mine(u)) or a[0] >= 500: dead += [f"{on}: {u} ({'no answer' if a[0] == 0 else a[0]})" for on in sorted(targets[u])]
+            if a[0] in (404, 410) or (self.mine(u) and (a[0] == 0 or 500 <= a[0] < 600)): dead += [f"{on}: {u} ({'no answer' if a[0] == 0 else a[0]})" for on in sorted(targets[u])]
         self.note("staging", "stop" if staging else "fine", "No link leads back to the test site", many(staging, "does", "do"), "" if not staging else "Visitors end up on the test site, or on nothing when it is switched off.", "" if not staging else "Search and replace the old address in the database.", staging)
         self.note("dead", "stop" if dead else "fine", "Every link and picture works", many(dead, "does not", "do not"), "" if not dead else "A dead end loses the visitor.", "" if not dead else "Correct the address or take the link out.", dead)
         if empty: self.note("empty", "soon", "Every link goes somewhere", many(empty, "goes nowhere", "go nowhere"), "They look like links, and nothing happens.", "Give them an address, or make them plain text.", sorted(set(empty)))
@@ -274,7 +344,7 @@ class Site:
     def looks(self, pages):
         narrow = [p.url for p in pages if "width" not in (p.meta("viewport") or "")]
         self.note("phone", "stop" if narrow else "fine", "Pages fit on a phone", many(narrow, "does not", "do not"), "" if not narrow else "Phones show these pages tiny, like a computer screen from far away.", "" if not narrow else "Add the viewport line to the head of the page.", narrow)
-        big = sorted(((s, u) for u, s in self.sizes.items() if s > BIG_IMAGE and any(urljoin(p.url, i) == u for p in pages for i, _ in p.images)), reverse=True)
+        big = sorted(((s, u) for u, s in self.sizes.items() if s > BIG_IMAGE and any(join(p.url, i) == u for p in pages for i, _ in p.images)), reverse=True)
         self.note("pictures", "soon" if big else "fine", "Pictures are light enough", many(big, "is too big", "are too big"), "" if not big else "On a phone connection they take seconds to appear.", "" if not big else "Save them smaller, as WebP, about as wide as they are shown.", [f"{u} ({s / 1e6:.1f} MB)" for s, u in big])
         slow = [f"{p.url} ({p.seconds:.1f} seconds)" for p in pages if p.seconds > 1.5]
         if not self.web: self.note("speed", "soon" if slow else "fine", "The server answers quickly", many(slow, "slow page", "slow pages"), "" if not slow else "This is the wait before anything shows at all.", "" if not slow else "Turn on page caching at the host or with a plugin.", slow)
@@ -297,10 +367,13 @@ class Site:
         if forms: self.note("forms", "ask", "Somebody sent every form once", f"{len({p.url for p, _ in forms})} to try", "This check never sends a form. A form that looks fine can still send its mail to nobody.", "Send each one yourself, and look where it arrives.", sorted({p.url for p, _ in forms}))
         privacy = any(re.search(r"privacy|datenschutz|confidential|privacidad|privacy-policy", l or "", re.I) for p in pages for l in p.links)
         tags = sorted({t for p in pages for s in p.scripts for t in re.findall(r"\b(G-[A-Z0-9]{6,}|GTM-[A-Z0-9]{5,}|UA-\d+-\d+)\b", s)} | {t for p in pages for t in re.findall(r"googletagmanager\.com/(?:gtag/js|gtm\.js|ns\.html)\?id=([\w-]+)", p._raw)})
-        if forms or tags: self.note("privacy", "fine" if privacy else "stop", "There is a privacy page", "Yes" if privacy else "No", "" if privacy else "The site collects data from visitors. Most countries ask for a page that explains it.", "" if privacy else "Write one and link it at the bottom of every page.")
-        without = [p.url for p in pages if tags and not any(t in p._raw for t in tags)]
-        level, answer = ("soon", "No") if not tags else ("soon", many(without, "page is not", "pages are not")) if without else ("fine", ", ".join(tags))
-        self.note("counting", level, "Visits are counted", answer, "You will not know who came, or if the launch worked." if not tags else "Visits to these pages are missing in your numbers." if without else "", "Add Google Analytics or another counter before the first visitor comes." if not tags else "Put the tag into the header that all pages share." if without else "", without)
+        others = sorted({name for p in pages for pattern, name in COUNTERS if re.search(pattern, p._raw)})
+        counted = tags or others
+        if forms or counted: self.note("privacy", "fine" if privacy else "stop", "There is a privacy page", "Yes" if privacy else "No", "" if privacy else "The site collects data from visitors. Most countries ask for a page that explains it.", "" if privacy else "Write one and link it at the bottom of every page.")
+        has = (lambda p: any(t in p._raw for t in tags)) if tags else (lambda p: any(re.search(pattern, p._raw) for pattern, _ in COUNTERS))
+        without = [p.url for p in pages if counted and not has(p)]
+        level, answer = ("soon", "No") if not counted else ("soon", many(without, "page is not", "pages are not")) if without else ("fine", ", ".join(counted))
+        self.note("counting", level, "Visits are counted", answer, "You will not know who came, or if the launch worked." if not counted else "Visits to these pages are missing in your numbers." if without else "", "Add Google Analytics or another counter before the first visitor comes." if not counted else "Put the tag into the header that all pages share." if without else "", without)
         dead = [t for t in tags if t.startswith("UA-")]
         if dead: self.note("oldcounter", "soon", "The visit counter is a current one", "No", f"{dead[0]} belongs to the old Google Analytics, which stopped counting in 2023.", "Replace it with a GA4 tag.")
 
@@ -332,6 +405,9 @@ def main():
     p.add_argument("address"); p.add_argument("--out", default="findings.json"); p.add_argument("--max", type=int, default=60, help="most pages to open")
     p.add_argument("--before", help="findings of an earlier check, to see what was fixed")
     a = p.parse_args()
+    for stream in (sys.stdout, sys.stderr):  # a Windows console cannot show every letter, and that must not end the check
+        try: stream.reconfigure(errors="backslashreplace")
+        except Exception: pass
     site = Site(a.address, a.max).check()
     before = json.load(open(a.before, encoding="utf-8")) if a.before else None
     data = result(site, before)

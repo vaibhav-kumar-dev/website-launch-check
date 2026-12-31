@@ -73,5 +73,8 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("findings"); p.add_argument("--out", default="launch-checklist.html")
     a = p.parse_args()
+    for stream in (sys.stdout, sys.stderr):  # a Windows console cannot show every letter, and that must not end the check
+        try: stream.reconfigure(errors="backslashreplace")
+        except Exception: pass
     Path(a.out).write_text(build(json.loads(Path(a.findings).read_text(encoding="utf-8"))), encoding="utf-8")
     print(f"Written to {a.out}")
